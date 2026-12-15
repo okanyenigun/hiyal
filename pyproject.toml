@@ -25,6 +25,8 @@ dependencies = [
     "openai>=3.22.1",
     "pydantic>=2.12",
     "python-dotenv>=1.2.3",
+    "sqlite-vec>=0.1.9",
+    "stop-words>=2025.11.4",
     "tiktoken>=0.14.0",
 ]
 
@@ -32,6 +34,11 @@ dependencies = [
 Homepage = "https://github.com/okanyenigun/hiyal"
 Repository = "https://github.com/okanyenigun/hiyal"
 Issues = "https://github.com/okanyenigun/hiyal/issues"
+
+[project.optional-dependencies]
+qdrant = [
+    "qdrant-client>=1.20",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -44,6 +51,7 @@ packages = ["src/hiyal"]
 dev = [
     "ipykernel>=7.4.0",
     "pytest>=9.2.0",
+    "qdrant-client>=1.20",
 ]
 
 [tool.ruff.lint]

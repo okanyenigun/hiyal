@@ -14,7 +14,8 @@ from ..schemas import Entry
 
 # The line breaks str.splitlines() finds that JSON does not escape, with their JSON escapes:
 # a record holding one raw would be split in two when the file is read.
-LINE_BREAK_ESCAPES = {"\x85": "\\u0085", " ": "\\u2028", " ": "\\u2029"}
+# Written as escapes, not raw characters, so no editor can strip them as "unusual line terminators".
+LINE_BREAK_ESCAPES = {"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"}
 
 
 class FileFormat(ABC):
