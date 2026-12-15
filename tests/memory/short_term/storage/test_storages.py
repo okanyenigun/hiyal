@@ -98,7 +98,7 @@ class TestReads:
 
     @pytest.mark.parametrize(
         "line_break",
-        ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " "],
+        ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"],
         ids=["LF", "CR", "CRLF", "VT", "FF", "FS", "GS", "RS", "NEL", "LS", "PS"],
     )
     def test_text_with_any_line_break_reads_back(self, storage, line_break):

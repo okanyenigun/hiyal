@@ -14,6 +14,16 @@ class Checks:
         return value
 
     @staticmethod
+    def non_negative_int(value: object, name: str) -> int:
+        """``value`` when it is an integer of 0 or more (not a bool); raises ``ValueError`` otherwise.
+
+        ``name`` is the argument's name, used in the error message.
+        """
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"{name} must be an integer of 0 or more, got {value!r}")
+        return value
+
+    @staticmethod
     def positive_int(value: object, name: str) -> int:
         """``value`` when it is a positive integer (not a bool); raises ``ValueError`` otherwise.
 
