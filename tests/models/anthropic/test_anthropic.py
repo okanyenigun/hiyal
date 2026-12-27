@@ -39,8 +39,34 @@ class TestRequest:
         assert build_request(llm, max_tokens=60)["max_tokens"] == 60
 
     def test_stop_sequences_and_extras(self, llm):
-        params = build_request(llm, stop_sequences=["END"], others={"metadata": {"user_id": "u"}}, top_k=5)
-        assert params["stop_sequences"] == ["END"] and params["metadata"] == {"user_id": "u"} and params["top_k"] == 5
+        params = build_request(llm, stop_sequences=["END"], others={"metadata": {"user_id": "u"}})
+        assert params["stop_sequences"] == ["END"] and params["metadata"] == {"user_id": "u"}
+
+    @pytest.mark.parametrize("settings, names", [
+        ({"temperature": 0.0}, "temperature"), ({"top_p": 0.9, "top_k": 5}, "top_p, top_k"), ({"seed": 1}, "seed"),
+        ({"others": {"temperature": 1}}, "temperature"),
+    ])
+    def test_removed_settings_raise_before_anything_is_sent(self, settings, names):
+        def calls(llm):
+            return (lambda: llm.query(user_prompt="Hi", **settings), lambda: llm.query_stream(user_prompt="Hi", **settings),
+                    lambda: llm.query_many(["Hi"], **settings), lambda: llm.batch(["Hi"], **settings))
+
+        def async_calls(llm):
+            return (lambda: run(llm.query_async(user_prompt="Hi", **settings)),
+                    lambda: run(llm.query_stream_async(user_prompt="Hi", **settings)),
+                    lambda: run(llm.query_many_async(["Hi"], **settings)), lambda: run(llm.batch_async(["Hi"], **settings)))
+
+        for asynchronous, build in ((False, calls), (True, async_calls)):
+            llm, requests = make_llm(AnthropicLLM, lambda request: None, asynchronous=asynchronous)
+            for call in build(llm):
+                with pytest.raises(NotImplementedError, match=f"^Anthropic does not support {names}; remove it"):
+                    call()
+            assert requests == []
+
+    def test_a_removed_setting_on_the_client_raises_too(self):
+        llm, _ = make_llm(AnthropicLLM, lambda request: None, temperature=0.5)
+        with pytest.raises(NotImplementedError, match="temperature"):
+            llm.query(user_prompt="Hi")
 
     def test_media_blocks_come_before_the_text(self, llm):
         prompt = UserPrompt(text="Describe", images=[

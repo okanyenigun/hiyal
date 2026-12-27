@@ -1,4 +1,5 @@
 from typing import Any
+from .batch import OpenAIBatchStore
 from ..bases import FileStore, WithOptionsTransport
 from ...prompts.media import Media
 
@@ -39,6 +40,9 @@ class OpenAITransport(ChatCompletionsTransport):
 
     def create_files(self) -> "OpenAIFileStore":
         return OpenAIFileStore(self)
+
+    def create_batches(self) -> OpenAIBatchStore:
+        return OpenAIBatchStore(self)
 
     def call(self, client: Any, request: dict[str, Any], *, stream: bool) -> Any:
         if "messages" in request:

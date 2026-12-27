@@ -2,6 +2,7 @@ import asyncio
 import io
 import time
 from typing import Any
+from .batch import GeminiBatchStore
 from ..bases import ConnectionOptions, FileStore, Transport
 from ...prompts.media import Media
 
@@ -34,13 +35,16 @@ class GeminiTransport(Transport):
     def create_files(self) -> "GeminiFileStore":
         return GeminiFileStore(self)
 
+    def create_batches(self) -> GeminiBatchStore:
+        return GeminiBatchStore(self)
+
     def supports(self, *, asynchronous: bool) -> bool:
         return True
 
     def send(
         self, request: dict[str, Any], *, stream: bool, connection: ConnectionOptions
     ) -> Any:
-        request = self._with_connection(request, connection)
+        request = self.with_connection(request, connection)
         if stream:
             return self.client.models.generate_content_stream(**request)
         return self.client.models.generate_content(**request)
@@ -48,12 +52,12 @@ class GeminiTransport(Transport):
     async def send_async(
         self, request: dict[str, Any], *, stream: bool, connection: ConnectionOptions
     ) -> Any:
-        request = self._with_connection(request, connection)
+        request = self.with_connection(request, connection)
         if stream:
             return await self.client.aio.models.generate_content_stream(**request)
         return await self.client.aio.models.generate_content(**request)
 
-    def _with_connection(
+    def with_connection(
         self, request: dict[str, Any], connection: ConnectionOptions
     ) -> dict[str, Any]:
         """The request with this call's connection settings in ``config.http_options``."""

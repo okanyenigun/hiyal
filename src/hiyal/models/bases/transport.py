@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import Any, TypedDict, cast
+from .batch import BatchStore
 from ..schemas import LLMConfig, ProviderInfo
 from ..schemas.fields import CONNECTION_FIELDS
 from ...prompts.media import Media
@@ -82,6 +83,7 @@ class Transport(ABC):
         self.info = info
         self.client = self.create_client()
         self.files = self.create_files()
+        self.batches = self.create_batches()
 
     @abstractmethod
     def create_client(self) -> Any:
@@ -89,6 +91,10 @@ class Transport(ABC):
 
     def create_files(self) -> FileStore | None:
         """This provider's Files API, or ``None`` when it has none."""
+        return None
+
+    def create_batches(self) -> BatchStore | None:
+        """This provider's batch API, or ``None`` when it has none."""
         return None
 
     def supports(self, *, asynchronous: bool) -> bool:

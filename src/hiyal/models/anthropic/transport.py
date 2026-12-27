@@ -1,4 +1,5 @@
 from typing import Any
+from .batch import AnthropicBatchStore
 from ..bases import FileStore, WithOptionsTransport
 from ...prompts.media import Media
 
@@ -15,6 +16,9 @@ class AnthropicTransport(WithOptionsTransport):
 
     def create_files(self) -> "AnthropicFileStore":
         return AnthropicFileStore(self)
+
+    def create_batches(self) -> AnthropicBatchStore:
+        return AnthropicBatchStore(self)
 
     def call(self, client: Any, request: dict[str, Any], *, stream: bool) -> Any:
         return client.messages.create(**{**request, "stream": stream})

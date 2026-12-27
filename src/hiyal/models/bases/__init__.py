@@ -1,5 +1,6 @@
 from .async_llm_stream import AsyncLLMStream
 from .base_llm import BaseLLM
+from .batch import BatchItem, BatchJob, BatchStore
 from .config_resolver import ConfigResolver
 from .llm_stream import LLMStream
 from .stream_accumulator import StreamAccumulator
@@ -9,6 +10,9 @@ from .transport import ConnectionOptions, FileStore, Transport, WithOptionsTrans
 __all__ = [
     "AsyncLLMStream",
     "BaseLLM",
+    "BatchItem",
+    "BatchJob",
+    "BatchStore",
     "ConfigResolver",
     "ConnectionOptions",
     "FileStore",

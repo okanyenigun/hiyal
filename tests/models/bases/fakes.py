@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from hiyal.models.bases import BaseLLM, FileStore, StreamAccumulator, Translator, WithOptionsTransport
+from hiyal.models.bases import (
+    BaseLLM, BatchJob, BatchStore, FileStore, StreamAccumulator, Translator, WithOptionsTransport,
+)
 from hiyal.models.schemas import LLMResponse, ResponseContent
 from hiyal.prompts import Media
 
@@ -108,6 +110,73 @@ class FilesTransport(FakeTransport):
 class FilesLLM(FakeLLM):
     def _create_transport(self) -> FilesTransport:
         return FilesTransport(config=self.config, info=self.info)
+
+
+class FakeBatches(BatchStore):
+    """A batch API that finishes after ``checks_needed`` checks and answers in reverse order.
+
+    ``failures`` maps a call name (``"check"``, ``"results"``, ``"cancel"``) to
+    the exception it raises, or to a list of them, one per call until it is
+    used up; ``overrides`` maps a position to what comes back
+    instead of ``"raw-<position>"``, or to ``None`` for nothing at all.
+    """
+
+    def __init__(self, transport: Any) -> None:
+        super().__init__(transport)
+        self.calls: list = []
+        self.requests: list = []
+        self.checks_needed: float = 1
+        self.job_error: Any = None
+        self.failures: dict = {}
+        self.overrides: dict = {}
+
+    def _record(self, name: str, connection: Any) -> None:
+        self.calls.append((name, dict(connection)))
+        failure = self.failures.get(name)
+        if isinstance(failure, list):
+            failure = failure.pop(0) if failure else None
+        if failure is not None:
+            raise failure
+
+    def submit(self, requests: list, *, connection: Any) -> str:
+        self._record("submit", connection)
+        self.requests = requests
+        return "job_1"
+
+    def check(self, job_id: str, *, connection: Any) -> BatchJob:
+        self._record("check", connection)
+        done = [name for name, _ in self.calls].count("check") >= self.checks_needed
+        return BatchJob(id_=job_id, finished=done, raw="raw-job", error=self.job_error if done else None)
+
+    def results(self, job: BatchJob, *, connection: Any) -> list:
+        self._record("results", connection)
+        items = [(i, self.overrides.get(i, f"raw-{i}")) for i in reversed(range(len(self.requests)))]
+        return [item for item in items if item[1] is not None]
+
+    def cancel(self, job_id: str, *, connection: Any) -> None:
+        self._record("cancel", connection)
+
+    async def submit_async(self, requests: list, *, connection: Any) -> str:
+        return self.submit(requests, connection=connection)
+
+    async def check_async(self, job_id: str, *, connection: Any) -> BatchJob:
+        return self.check(job_id, connection=connection)
+
+    async def results_async(self, job: BatchJob, *, connection: Any) -> list:
+        return self.results(job, connection=connection)
+
+    async def cancel_async(self, job_id: str, *, connection: Any) -> None:
+        self.cancel(job_id, connection=connection)
+
+
+class BatchTransport(FakeTransport):
+    def create_batches(self) -> FakeBatches:
+        return FakeBatches(self)
+
+
+class BatchLLM(FakeLLM):
+    def _create_transport(self) -> BatchTransport:
+        return BatchTransport(config=self.config, info=self.info)
 
 
 def fake_llm(cls: type = FakeLLM, **settings: Any) -> tuple[Any, list]:
