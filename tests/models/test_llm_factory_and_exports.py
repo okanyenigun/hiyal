@@ -50,6 +50,17 @@ class TestFactory:
             LLM(provider="openai", temperature=-1, api_key="k")
 
 
+class TestBatchSupport:
+    @pytest.mark.parametrize("name, cls", PROVIDERS.items())
+    def test_only_providers_with_a_batch_api_have_one(self, name, cls):
+        llm = LLM(provider=name, model="m", api_key="k")
+        if name in ("ollama", "deepseek"):
+            with pytest.raises(NotImplementedError, match=f"{cls.display_name} has no batch API"):
+                llm.batch(["a"])
+        else:
+            assert llm.transport.batches is not None
+
+
 class TestExports:
     def test_version(self):
         # The installed package's version comes from pyproject.toml, so this holds across releases.

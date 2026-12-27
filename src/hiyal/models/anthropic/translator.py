@@ -45,8 +45,24 @@ class AnthropicTranslator(Translator):
 
     # The Messages API requires max_tokens; used when the call sets none.
     default_max_tokens = 1024
+    # Anthropic removed the first three from its API (version 2026-10-21) and
+    # never had a seed; the SDK would raise a bare TypeError for them.
+    unsupported_settings = ("temperature", "top_p", "top_k", "seed")
 
     # Request ---------------------------------------------------------------
+
+    def validate(self, config: LLMConfig) -> None:
+        super().validate(config)
+        unsupported = [
+            name
+            for name in self.unsupported_settings
+            if getattr(config, name) is not None or name in config.others
+        ]
+        if unsupported:
+            raise NotImplementedError(
+                f"{self.info.display_name} does not support {', '.join(unsupported)}; "
+                "remove it and guide the model through the prompt instead"
+            )
 
     def build_request(self, config: LLMConfig) -> dict[str, Any]:
         params = super().build_request(config)
