@@ -1,7 +1,13 @@
+from .batch import BatchError
 from .config import LLMConfig
+from .query_many import QueryManyError
 from .response import (
-    LLMResponse, ResponseContent, ResponseError, ResponseMessage,
-    ToolCallContent, ToolCallDeltaContent,
+    LLMResponse,
+    ResponseContent,
+    ResponseError,
+    ResponseMessage,
+    ToolCallContent,
+    ToolCallDeltaContent,
 )
 from .stream import (
     ContentDeltaEvent,
@@ -16,6 +22,7 @@ from .thinking import ThinkingConfig, UnsupportedThinkingError
 from .usage import ResponseTiming, TokenUsage
 
 __all__ = [
+    "BatchError",
     "ContentDeltaEvent",
     "FinishReason",
     "LLMConfig",
@@ -24,6 +31,7 @@ __all__ = [
     "MessageRole",
     "Provider",
     "ProviderInfo",
+    "QueryManyError",
     "ResponseCancelledEvent",
     "ResponseContent",
     "ResponseError",
