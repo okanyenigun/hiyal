@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from typing import Any, Literal
 from .request import ENDPOINT_KEY
 from .thinking import apply_ollama_thinking
-from ..bases import StreamAccumulator, Translator
+from ..bases import OutputSchema, StreamAccumulator, Translator
 from ..schemas import (
     FinishReason,
     LLMConfig,
@@ -104,6 +104,10 @@ class OllamaTranslator(Translator):
         self, params: dict[str, Any], thinking: ThinkingConfig, model: str
     ) -> None:
         apply_ollama_thinking(params, thinking, model)
+
+    def apply_output_schema(self, params: dict[str, Any], schema: OutputSchema) -> None:
+        self.refuse_native_schema(params, "format")
+        params["format"] = schema.json_schema
 
     def tool_parameters(self, tools: Tools) -> dict[str, Any]:
         declarations = self.tool_definitions(tools, OllamaToolSpec)

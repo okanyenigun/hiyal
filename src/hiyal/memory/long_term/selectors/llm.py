@@ -1,6 +1,5 @@
 """LLMSelector: an LLM picks the memories that help with the query."""
 
-import asyncio
 from .base import BaseSelector
 from ..schemas import MemoryItem, PickedMemories
 from ....models.bases import BaseLLM
@@ -25,10 +24,11 @@ class LLMSelector(BaseSelector):
         30 picks       [30]             1 call chooses the final 10
 
     With no memories or a blank query it picks nothing, without calling the
-    LLM. A failed or unreadable answer raises,
-    so it is not taken for "nothing is relevant". ``select_async`` needs an
-    LLM with an async client, and reads the batches of a round at the same
-    time.
+    LLM. The batches of a round are read at the same time, up to
+    ``max_concurrency`` at once. A failed or unreadable answer raises, so it
+    is not taken for "nothing is relevant"; in a round of several batches that
+    is a ``QueryManyError``. ``select_async`` needs an LLM with an async
+    client.
 
     Give it candidates from a search, so it reads only what could be picked::
 
@@ -41,19 +41,24 @@ class LLMSelector(BaseSelector):
         *,
         max_items: int = 10,
         batch_size: int = 100,
+        max_concurrency: int = 4,
         instructions: str | None = None,
         prompt_name: str = "memory/select",
         prompt_version: str = "v1",
     ) -> None:
         """Pick with ``llm``, following ``instructions``, or else the hub prompt ``prompt_name`` at ``prompt_version``.
 
-        Raises ``ValueError`` unless ``max_items`` and ``batch_size`` are
-        positive integers with ``max_items`` the smaller, so that a round of
+        ``max_concurrency`` is the most calls that run at once; lower it when
+        the provider answers with rate-limit errors.
+
+        Raises ``ValueError`` unless ``max_items``, ``batch_size`` and
+        ``max_concurrency`` are positive integers with ``max_items`` the smaller, so that a round of
         batches always leaves fewer memories than it read.
         """
         self.llm = llm
         self.max_items = Checks.positive_int(max_items, "max_items")
         self.batch_size = Checks.positive_int(batch_size, "batch_size")
+        self.max_concurrency = Checks.positive_int(max_concurrency, "max_concurrency")
         if max_items >= batch_size:
             raise ValueError(
                 f"max_items ({max_items}) must be smaller than batch_size ({batch_size})"
@@ -70,11 +75,15 @@ class LLMSelector(BaseSelector):
         if not query.strip():
             return self._without_query(items)
         while len(items) > self.batch_size:
-            items = [
-                picked
-                for batch in self._batches(items)
-                for picked in self._ask(query, batch)
-            ]
+            batches = self._batches(items)
+            answers = Extraction.extract_many(
+                self.llm,
+                self.instructions,
+                [self._text(query, batch) for batch in batches],
+                PickedMemories,
+                max_concurrency=self.max_concurrency,
+            )
+            items = self._all_picked(answers, batches)
         return self._ask(query, items)
 
     async def _pick_async(
@@ -83,10 +92,15 @@ class LLMSelector(BaseSelector):
         if not query.strip():
             return self._without_query(items)
         while len(items) > self.batch_size:
-            picks = await asyncio.gather(
-                *(self._ask_async(query, batch) for batch in self._batches(items))
+            batches = self._batches(items)
+            answers = await Extraction.extract_many_async(
+                self.llm,
+                self.instructions,
+                [self._text(query, batch) for batch in batches],
+                PickedMemories,
+                max_concurrency=self.max_concurrency,
             )
-            items = [picked for batch in picks for picked in batch]
+            items = self._all_picked(answers, batches)
         return await self._ask_async(query, items)
 
     def _without_query(self, items: list[MemoryItem]) -> list[MemoryItem]:
@@ -131,6 +145,16 @@ class LLMSelector(BaseSelector):
             for number, item in enumerate(items, start=1)
         ]
         return f"Request:\n{query}\n\nMemories:\n" + "\n".join(lines)
+
+    def _all_picked(
+        self, answers: list[PickedMemories], batches: list[list[MemoryItem]]
+    ) -> list[MemoryItem]:
+        """What the answers pick from their batches, in the order of the batches."""
+        return [
+            picked
+            for answer, batch in zip(answers, batches, strict=True)
+            for picked in self._picked(answer, batch)
+        ]
 
     def _picked(
         self, answer: PickedMemories, items: list[MemoryItem]

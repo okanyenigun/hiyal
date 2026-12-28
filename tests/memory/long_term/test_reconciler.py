@@ -1,7 +1,6 @@
 """The reconciler fits new memories with the stored ones: it adds, confirms and ends, and never deletes."""
 
 import asyncio
-import json
 from datetime import date, datetime, timezone
 
 import pytest
@@ -15,7 +14,8 @@ from hiyal.memory.long_term import (
     Reconciler,
     WordSearch,
 )
-from hiyal.models.schemas import LLMResponse
+
+from tests import scripted
 
 TODAY = date(2026, 12, 11)
 
@@ -25,23 +25,11 @@ def judgement(new, keep=True, confirms=(), replaces=(), corrects=(), ends=()):
             "corrects": list(corrects), "ends": list(ends)}
 
 
-class ScriptedLLM:
-    """Gives the same judgements to every query and records the calls."""
+class ScriptedLLM(scripted.ScriptedLLM):
+    """Gives the same judgements to every query."""
 
     def __init__(self, *judgements, answer=None):
-        self.answer = json.dumps({"judgements": list(judgements)}) if answer is None else answer
-        self.calls = []
-
-    def query(self, **parameters):
-        self.calls.append(parameters)
-        return LLMResponse(text=self.answer, messages=[], provider="openai", id_="r", model="m",
-                           created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), status="completed")
-
-    async def query_async(self, **parameters):
-        return self.query(**parameters)
-
-    def read(self):
-        return self.calls[-1]["user_prompt"].text.split("\n\nJSON schema:")[0].removeprefix("Text:\n")
+        super().__init__({"judgements": list(judgements)} if answer is None else answer, repeat=True)
 
 
 def item(content, **fields):

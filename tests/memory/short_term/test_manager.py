@@ -29,6 +29,8 @@ from hiyal.prompts.hub import hub
 from hiyal.tools import ToolCall
 from hiyal.utility import Tokens
 
+from tests.scripted import ScriptedLLM
+
 
 class AsyncDriven:
     """A manager driven through its async side: opened with ``open_async``, and each method or read runs its ``_async`` twin.
@@ -505,23 +507,6 @@ def answer(name, calls=()):
     messages = [ResponseMessage(id=call, role="assistant", content=ToolCallContent(
         data=ToolCall(name="search", arguments={}, status="complete", raw=None))) for call in calls]
     return Entry.of(llm_response(name, messages)).model_copy(update={"id_": name})
-
-
-class ScriptedLLM:
-    """Answers each call with the next of ``answers`` and records the calls."""
-
-    def __init__(self, *answers):
-        self.answers, self.calls = list(answers), []
-
-    def query(self, **parameters):
-        return self._answer(parameters)
-
-    async def query_async(self, **parameters):
-        return self._answer(parameters)
-
-    def _answer(self, parameters):
-        self.calls.append(parameters)
-        return llm_response(self.answers.pop(0))
 
 
 def notes_answer(**sections):

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any
 from .thinking import apply_claude_thinking
-from ..bases import StreamAccumulator, Translator
+from ..bases import OutputSchema, StreamAccumulator, Translator
 from ..schemas import (
     ContentDeltaEvent,
     FinishReason,
@@ -86,6 +86,20 @@ class AnthropicTranslator(Translator):
         self, params: dict[str, Any], thinking: ThinkingConfig, model: str
     ) -> None:
         apply_claude_thinking(params, thinking, model)
+
+    def apply_output_schema(self, params: dict[str, Any], schema: OutputSchema) -> None:
+        """Write the schema into ``output_config.format``, next to the thinking effort."""
+        from anthropic import transform_schema
+
+        output = dict(self.dict_param(params, "output_config"))
+        self.refuse_native_schema(output, "format")
+        # Moves the limits Anthropic refuses (ge, max_length, ...) into the
+        # descriptions, where the model can still read them.
+        output["format"] = {
+            "type": "json_schema",
+            "schema": transform_schema(schema.json_schema),
+        }
+        params["output_config"] = output
 
     def tool_parameters(self, tools: Tools) -> dict[str, Any]:
         choice: dict[str, Any] = {

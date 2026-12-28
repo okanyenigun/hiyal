@@ -1,6 +1,5 @@
 import asyncio
 import threading
-from datetime import datetime, timezone
 
 import pytest
 
@@ -10,9 +9,10 @@ from hiyal.memory.short_term import (
     SingleCallSummarizer,
     SummaryWorker,
 )
-from hiyal.models.schemas import LLMResponse
 from hiyal.prompts.hub import hub
 from hiyal.utility import Tokens
+
+from tests.scripted import ScriptedLLM
 
 SUMMARIZE = hub.get("memory/summarize", "v1")
 SHORTEN = hub.get("memory/shorten", "v1")
@@ -22,39 +22,6 @@ SHORTEN = hub.get("memory/shorten", "v1")
 def count_words(monkeypatch):
     """Count words instead of tokens, so no test loads a tiktoken encoding (that needs network)."""
     monkeypatch.setattr(Tokens, "count", staticmethod(lambda text, encoding="o200k_base": len(text.split())))
-
-
-class ScriptedLLM:
-    """Answers each query with the next answer and records the calls.
-
-    An answer is a text, or ``(text, status)`` for a response that is not completed.
-    """
-
-    def __init__(self, *answers):
-        self.answers = list(answers)
-        self.calls = []
-        self.modes = []  # "sync" or "async", per call
-
-    def query(self, **parameters):
-        self.modes.append("sync")
-        return self._answer(parameters)
-
-    async def query_async(self, **parameters):
-        self.modes.append("async")
-        return self._answer(parameters)
-
-    def _answer(self, parameters):
-        self.calls.append(parameters)
-        answer = self.answers[len(self.calls) - 1]
-        text, status = answer if isinstance(answer, tuple) else (answer, "completed")
-        return LLMResponse(text=text, messages=[], provider="openai", id_=f"resp-{len(self.calls)}", model="m",
-                           created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), status=status)
-
-    def systems(self):
-        return [call["system_prompt"].text for call in self.calls]
-
-    def users(self):
-        return [call["user_prompt"].text for call in self.calls]
 
 
 class Tag(SummaryWorker):
@@ -248,22 +215,6 @@ def summarize(request):
     return Side(request.param)
 
 
-class SlowLLM(ScriptedLLM):
-    """A ``ScriptedLLM`` whose async answers take a moment; records the most calls waiting at once."""
-
-    def __init__(self, *answers):
-        super().__init__(*answers)
-        self.waiting = 0
-        self.most_waiting = 0
-
-    async def query_async(self, **parameters):
-        self.waiting += 1
-        self.most_waiting = max(self.most_waiting, self.waiting)
-        await asyncio.sleep(0)  # let the other calls start
-        self.waiting -= 1
-        return await super().query_async(**parameters)
-
-
 class TestChunkedSummarizer:
     def test_a_text_that_fits_passes_on_with_no_call(self, summarize):
         llm = ScriptedLLM()
@@ -371,10 +322,10 @@ class TestChunkedSummarizer:
         assert llm.modes == [summarize.name] * 2
 
     def test_async_summarizes_the_chunks_of_a_round_at_the_same_time(self):
-        llm = SlowLLM("s1", "s2", "s3")
+        llm = ScriptedLLM("s1", "s2", "s3")
         worker = ChunkedSummarizer(llm, chunk_tokens=10, chunk_aim=0.5)
         assert asyncio.run(worker.summarize_async(paragraphs(8, 8, 8))) == "s1\n\ns2\n\ns3"
-        assert llm.most_waiting == 3
+        assert llm.most_at_once == 3
 
     def test_a_round_that_does_not_shrink_returns_the_text_as_it_was(self, summarize):
         llm = ScriptedLLM(words(6, "s"), words(6, "z"))

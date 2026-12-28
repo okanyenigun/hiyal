@@ -1,5 +1,6 @@
 from .batch import BatchError
 from .config import LLMConfig
+from .output_schema import StructuredOutputError
 from .query_many import QueryManyError
 from .response import (
     LLMResponse,
@@ -41,6 +42,7 @@ __all__ = [
     "ResponseTiming",
     "StreamErrorEvent",
     "StreamEventBase",
+    "StructuredOutputError",
     "TokenUsage",
     "ThinkingConfig",
     "ToolCallContent",

@@ -103,8 +103,9 @@ class SummaryWorker(ABC):
 class LLMSummaryWorker(SummaryWorker):
     """A worker that asks an LLM; ``_ask`` makes one call and refuses an answer that is cut off or empty.
 
-    ``_ask`` needs a sync LLM client, and ``_ask_async`` an async one
-    (``asynchronous=True`` in its config).
+    ``_ask_many`` does the same for several texts at once. They need a sync
+    LLM client, and their ``_async`` twins an async one (``asynchronous=True``
+    in its config).
     """
 
     def __init__(self, llm: BaseLLM) -> None:
@@ -135,6 +136,31 @@ class LLMSummaryWorker(SummaryWorker):
                 user_prompt=UserPrompt(text=text),
             )
         )
+
+    def _ask_many(
+        self, instructions: str, texts: list[str], max_concurrency: int
+    ) -> list[str]:
+        """``_ask`` for each of ``texts``, at most ``max_concurrency`` at once; returns the answers in order.
+
+        Raises ``QueryManyError`` when a call fails.
+        """
+        responses = self.llm.query_many(
+            [UserPrompt(text=text) for text in texts],
+            system_prompt=SystemPrompt(text=instructions),
+            max_concurrency=max_concurrency,
+        )
+        return [self._answer(response) for response in responses]
+
+    async def _ask_many_async(
+        self, instructions: str, texts: list[str], max_concurrency: int
+    ) -> list[str]:
+        """``_ask_many``, on the LLM's async client."""
+        responses = await self.llm.query_many_async(
+            [UserPrompt(text=text) for text in texts],
+            system_prompt=SystemPrompt(text=instructions),
+            max_concurrency=max_concurrency,
+        )
+        return [self._answer(response) for response in responses]
 
     @staticmethod
     def _answer(response: LLMResponse) -> str:

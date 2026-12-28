@@ -1,7 +1,6 @@
 """The consolidator tidies up stored memories group by group: it merges, ends and concludes, and never deletes."""
 
 import asyncio
-import json
 from datetime import date, datetime, timezone
 
 import pytest
@@ -15,7 +14,8 @@ from hiyal.memory.long_term import (
     MemoryItem,
     WordSearch,
 )
-from hiyal.models.schemas import LLMResponse
+
+from tests import scripted
 
 TODAY = date(2026, 12, 11)
 
@@ -28,24 +28,11 @@ def answer(merges=(), endings=(), conclusions=()):
     return {"merges": list(merges), "endings": list(endings), "conclusions": list(conclusions)}
 
 
-class ScriptedLLM:
-    """Gives the next answer to each query (the last one again when they run out) and records the calls."""
+class ScriptedLLM(scripted.ScriptedLLM):
+    """Gives the next answer to each query, and the last one again when they run out."""
 
     def __init__(self, *answers):
-        self.answers = [json.dumps(one) for one in answers] or [json.dumps(answer())]
-        self.calls = []
-
-    def query(self, **parameters):
-        self.calls.append(parameters)
-        text = self.answers[min(len(self.calls), len(self.answers)) - 1]
-        return LLMResponse(text=text, messages=[], provider="openai", id_="r", model="m",
-                           created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), status="completed")
-
-    async def query_async(self, **parameters):
-        return self.query(**parameters)
-
-    def read(self, call=0):
-        return self.calls[call]["user_prompt"].text.split("\n\nJSON schema:")[0].removeprefix("Text:\n")
+        super().__init__(*(answers or [answer()]), repeat=True)
 
 
 def item(content, month=1, **fields):
@@ -221,13 +208,10 @@ class ConcludesFromEveryEvent(ScriptedLLM):
         super().__init__()
         self.content = content
 
-    def query(self, **parameters):
-        self.calls.append(parameters)
-        lines = self.read(len(self.calls) - 1).splitlines()[1:]
+    def reply(self, call):
+        lines = self.read().splitlines()[1:]
         sources = [number for number, line in enumerate(lines, start=1) if "[episodic" in line]
-        self.answers = [json.dumps(answer(conclusions=[{"sources": sources, "memory": memory(self.content)}]))]
-        self.calls.pop()
-        return super().query(**parameters)
+        return answer(conclusions=[{"sources": sources, "memory": memory(self.content)}])
 
 
 def test_events_are_never_merged(storage):
