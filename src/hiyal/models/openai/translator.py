@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Literal
 from .chat_translator import ChatCompletionsTranslator
-from ..bases import StreamAccumulator, Translator
+from ..bases import OutputSchema, StreamAccumulator, Translator
 from ..bases.stream_accumulator import TerminalEventType
 from ..schemas import (
     ProviderInfo,
@@ -135,6 +135,18 @@ class OpenAITranslator(Translator):
         if options:
             params["reasoning"] = options
 
+    def apply_output_schema(self, params: dict[str, Any], schema: OutputSchema) -> None:
+        """Write the schema into ``text.format``, keeping other ``text`` settings."""
+        text = dict(self.dict_param(params, "text"))
+        self.refuse_native_schema(text, "format")
+        text["format"] = {
+            "type": "json_schema",
+            "name": schema.name,
+            "schema": schema.json_schema,
+            "strict": True,
+        }
+        params["text"] = text
+
     def tool_parameters(self, tools: Tools) -> dict[str, Any]:
         return {
             "tools": self.tool_definitions(tools, OpenAIToolSpec),
@@ -174,6 +186,10 @@ class OpenAITranslator(Translator):
     ) -> dict[str, Any]:
         """Turn Responses-style parameters into a Chat Completions request."""
         assert config.user_prompt is not None
+        if config.output_schema is not None:
+            raise NotImplementedError(
+                "OpenAI's audio models do not support output_schema"
+            )
         params.pop("input")
         system = params.pop("instructions", None)
         if params.keys() & {"tools", "tool_choice", "parallel_tool_calls"}:

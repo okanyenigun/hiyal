@@ -1,30 +1,21 @@
 """The LLM selector numbers the candidates, and takes only numbers back; the ranker orders them."""
 
 import asyncio
-import json
 from datetime import datetime, timezone
 
 import pytest
 
 from hiyal.memory.long_term import LLMRanker, LLMSelector, MemoryItem
-from hiyal.models.schemas import LLMResponse
+from hiyal.models import QueryManyError
+
+from tests import scripted
 
 
-class ScriptedLLM:
-    """Picks the same numbers on every query and records the calls."""
+class ScriptedLLM(scripted.ScriptedLLM):
+    """Picks the same numbers on every query."""
 
-    def __init__(self, *numbers, status="completed", answer=None):
-        self.answer = json.dumps({"numbers": list(numbers)}) if answer is None else answer
-        self.status = status
-        self.calls = []
-
-    def query(self, **parameters):
-        self.calls.append(parameters)
-        return LLMResponse(text=self.answer, messages=[], provider="openai", id_="r", model="m",
-                           created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), status=self.status)
-
-    async def query_async(self, **parameters):
-        return self.query(**parameters)
+    def __init__(self, *numbers, status="completed", answer=None, **settings):
+        super().__init__(({"numbers": list(numbers)} if answer is None else answer, status), repeat=True, **settings)
 
 
 def item(content, **fields):
@@ -47,7 +38,7 @@ def test_at_most_max_items_besides_the_pinned():
     picked = LLMSelector(llm, max_items=2).select("q", [item("pin", pinned=True), *ITEMS])
     assert contents(picked) == ["pin", "one", "two"]
     assert "Choose at most 2 memories." in llm.calls[0]["system_prompt"].text
-    assert "pin" not in llm.calls[0]["user_prompt"].text.split("JSON schema:")[0]
+    assert "pin" not in llm.calls[0]["user_prompt"].text
 
 
 def test_the_llm_sees_each_memory_on_one_numbered_line():
@@ -86,16 +77,14 @@ def test_the_async_twin_does_the_same():
 class PickingLLM(ScriptedLLM):
     """Picks every memory whose content starts with "yes", and records the memories each call saw."""
 
-    def __init__(self):
-        super().__init__()
+    def __init__(self, **settings):
+        super().__init__(**settings)
         self.batches = []
 
-    def query(self, **parameters):
-        lines = parameters["user_prompt"].text.split("Memories:\n")[1].split("\n\nJSON schema:")[0].splitlines()
-        seen = [line.split("] ", 1)[1] for line in lines]
+    def reply(self, call):
+        seen = [line.split("] ", 1)[1] for line in self.read().split("Memories:\n")[1].splitlines()]
         self.batches.append(seen)
-        self.answer = json.dumps({"numbers": [n for n, content in enumerate(seen, 1) if content.startswith("yes")]})
-        return super().query(**parameters)
+        return {"numbers": [n for n, content in enumerate(seen, 1) if content.startswith("yes")]}
 
 
 def many(*contents_):
@@ -159,3 +148,28 @@ class TestRanker:
         llm = ScriptedLLM(2)
         assert contents(LLMRanker(llm, max_items=2).select(" ", self.ITEMS)) == ["reports", "hotels"]
         assert llm.calls == []
+
+
+@pytest.mark.parametrize("cls", [LLMSelector, LLMRanker])
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_the_batches_of_a_round_are_read_at_once_up_to_the_limit(cls, asynchronous):
+    llm = PickingLLM(delay=0.01)
+    selector = cls(llm, max_items=1, batch_size=2, max_concurrency=3)
+    items = many(*[f"yes{n}" for n in range(10)])
+    picked = asyncio.run(selector.select_async("q", items)) if asynchronous else selector.select("q", items)
+    assert llm.most_at_once == 3 and contents(picked) == ["yes0"]
+
+
+def test_a_failed_batch_raises_and_names_it():
+    class OneBad(PickingLLM):
+        def reply(self, call):
+            return "no idea" if "broken" in self.read() else super().reply(call)
+
+    with pytest.raises(QueryManyError, match="1 of 2 prompts failed.*prompt 1: .*not JSON"):
+        LLMSelector(OneBad(), max_items=1, batch_size=2).select("q", many("yes1", "no1", "broken"))
+
+
+@pytest.mark.parametrize("cls", [LLMSelector, LLMRanker])
+def test_max_concurrency_must_be_a_positive_integer(cls):
+    with pytest.raises(ValueError, match="max_concurrency"):
+        cls(ScriptedLLM(), max_concurrency=0)

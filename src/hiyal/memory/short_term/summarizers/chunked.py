@@ -1,6 +1,5 @@
 """ChunkedSummarizer: shrinks a text too long for one call by summarizing it chunk by chunk."""
 
-import asyncio
 from .base import LLMSummaryWorker
 from ....models.bases import BaseLLM
 from ....prompts.hub import hub
@@ -36,8 +35,9 @@ class ChunkedSummarizer(LLMSummaryWorker):
       ``min_decrease`` is the last one: another round is unlikely to get
       further. The shortest text reached is returned, which may still be
       over ``chunk_tokens``.
-    - **Async:** ``summarize_async`` summarizes the chunks of a round at the
-      same time, and joins them in order.
+    - **At once:** the chunks of a round are summarized at the same time, up
+      to ``max_concurrency`` at once, and joined in order. If a call fails,
+      ``QueryManyError`` is raised.
 
     A text that already fits passes on unchanged, with no call.
     """
@@ -49,6 +49,7 @@ class ChunkedSummarizer(LLMSummaryWorker):
         *,
         chunk_aim: float = 0.25,
         min_decrease: float = 0.1,
+        max_concurrency: int = 4,
         prompt_name: str = "memory/summarize",
         prompt_version: str = "v1",
         separators: tuple[str, ...] | list[str] = ("\n\n", "\n", " "),
@@ -59,14 +60,16 @@ class ChunkedSummarizer(LLMSummaryWorker):
         - ``chunk_aim``: each call aims at this share of ``chunk_tokens``.
         - ``min_decrease``: the least share a round must shrink the text by
           for another round to follow.
+        - ``max_concurrency``: the most calls that run at once; lower it when
+          the provider answers with rate-limit errors.
         - ``prompt_name``, ``prompt_version``: the hub prompt for each chunk,
           as for ``SingleCallSummarizer``.
         - ``separators``: where the text is split, the biggest boundary
           first (see the class).
         - ``encoding``: the tiktoken encoding for every count.
 
-        Raises ``ValueError`` for a ``chunk_tokens`` that is not a positive
-        integer, a ``chunk_aim`` outside ``(0, 1]``, a ``min_decrease``
+        Raises ``ValueError`` for a ``chunk_tokens`` or ``max_concurrency``
+        that is not a positive integer, a ``chunk_aim`` outside ``(0, 1]``, a ``min_decrease``
         outside ``[0, 1)``, an empty separator, or an unknown encoding;
         ``TypeError`` for ``separators`` that is not a tuple or list of
         strings.
@@ -75,6 +78,7 @@ class ChunkedSummarizer(LLMSummaryWorker):
         self.chunk_tokens = Checks.positive_int(chunk_tokens, "chunk_tokens")
         self.chunk_aim = self._share(chunk_aim, "chunk_aim")
         self.min_decrease = self._decrease(min_decrease)
+        self.max_concurrency = Checks.positive_int(max_concurrency, "max_concurrency")
         self.instructions = hub.get(prompt_name, prompt_version)
         self.separators = self._separators(separators)
         self.encoding = Tokens.require_encoding(encoding)
@@ -83,54 +87,60 @@ class ChunkedSummarizer(LLMSummaryWorker):
         """``text`` shrunk round after round until it fits ``chunk_tokens``, or a round stalls (see the class)."""
         while self._count(text) > self.chunk_tokens:
             chunks = self._chunks(text)
-            shrunk = "\n\n".join(
-                self._summarize_chunk(chunk, number, len(chunks))
-                for number, chunk in enumerate(chunks, 1)
+            prompts = self._prompts(chunks)
+            summaries = self._ask_many(
+                self._chunk_instructions(),
+                list(prompts.values()),
+                self.max_concurrency,
             )
+            shrunk = self._joined(chunks, dict(zip(prompts, summaries, strict=True)))
             text, stalled = self._after_round(text, shrunk)
             if stalled:
                 break
         return text
 
     async def _summarize_async(self, text: str) -> str:
-        """``_summarize``, on the LLM's async client: the chunks of a round are summarized at the same time."""
+        """``_summarize``, on the LLM's async client."""
         while self._count(text) > self.chunk_tokens:
             chunks = self._chunks(text)
-            summaries = await asyncio.gather(
-                *(
-                    self._summarize_chunk_async(chunk, number, len(chunks))
-                    for number, chunk in enumerate(chunks, 1)
-                )
+            prompts = self._prompts(chunks)
+            summaries = await self._ask_many_async(
+                self._chunk_instructions(),
+                list(prompts.values()),
+                self.max_concurrency,
             )
-            text, stalled = self._after_round(text, "\n\n".join(summaries))
+            shrunk = self._joined(chunks, dict(zip(prompts, summaries, strict=True)))
+            text, stalled = self._after_round(text, shrunk)
             if stalled:
                 break
         return text
 
-    def _summarize_chunk(self, chunk: str, number: int, total: int) -> str:
-        """The summary of one chunk, or the chunk itself when it is already within the aim."""
-        request = self._request(chunk, number, total)
-        return chunk if request is None else self._ask(*request).strip()
+    def _chunk_instructions(self) -> str:
+        """The system prompt of every chunk: the instructions, and the length to aim at."""
+        aim = Tokens.to_words(self.chunk_aim * self.chunk_tokens)
+        return f"{self.instructions} Aim for about {aim} words."
 
-    async def _summarize_chunk_async(self, chunk: str, number: int, total: int) -> str:
-        """``_summarize_chunk``, on the LLM's async client."""
-        request = self._request(chunk, number, total)
-        return chunk if request is None else (await self._ask_async(*request)).strip()
+    def _prompts(self, chunks: list[str]) -> dict[int, str]:
+        """The prompt of each chunk to summarize, by its position; one already within the aim is left out."""
+        prompts = {}
+        for index, chunk in enumerate(chunks):
+            if self._count(chunk) <= self.chunk_aim * self.chunk_tokens:
+                continue
+            header = (
+                f"Part {index + 1} of {len(chunks)} of a longer conversation; the other parts are "
+                "summarized separately. Conversation to summarize:"
+                if len(chunks) > 1
+                else "Conversation to summarize:"
+            )
+            prompts[index] = f"{header}\n{chunk}"
+        return prompts
 
-    def _request(self, chunk: str, number: int, total: int) -> tuple[str, str] | None:
-        """The ``(instructions, prompt)`` asking to summarize chunk ``number`` of ``total``; ``None`` when it is within the aim, so it is kept."""
-        aim = self.chunk_aim * self.chunk_tokens
-        if self._count(chunk) <= aim:
-            return None
-        header = (
-            f"Part {number} of {total} of a longer conversation; the other parts are "
-            "summarized separately. Conversation to summarize:"
-            if total > 1
-            else "Conversation to summarize:"
-        )
-        return (
-            f"{self.instructions} Aim for about {Tokens.to_words(aim)} words.",
-            f"{header}\n{chunk}",
+    @staticmethod
+    def _joined(chunks: list[str], summaries: dict[int, str]) -> str:
+        """The chunks in order, each replaced by its summary when it has one."""
+        return "\n\n".join(
+            summaries[index].strip() if index in summaries else chunk
+            for index, chunk in enumerate(chunks)
         )
 
     def _chunks(self, text: str) -> list[str]:
@@ -208,7 +218,9 @@ class ChunkedSummarizer(LLMSummaryWorker):
             raise TypeError(
                 f"separators must be a tuple or list of strings, got {type(value).__name__}"
             )
-        return tuple(Checks.non_empty_string(separator, "a separator") for separator in value)
+        return tuple(
+            Checks.non_empty_string(separator, "a separator") for separator in value
+        )
 
     def _count(self, text: str) -> int:
         """Tokens in ``text``, in this worker's encoding."""

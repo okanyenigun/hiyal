@@ -5,7 +5,13 @@ from .gemini import GeminiLLM
 from .llm import LLM
 from .ollama import OllamaLLM
 from .openai import OpenAILLM
-from .schemas import BatchError, LLMConfig, QueryManyError, ThinkingConfig
+from .schemas import (
+    BatchError,
+    LLMConfig,
+    QueryManyError,
+    StructuredOutputError,
+    ThinkingConfig,
+)
 
 __all__ = [
     "AnthropicLLM",
@@ -18,5 +24,6 @@ __all__ = [
     "OllamaLLM",
     "OpenAILLM",
     "QueryManyError",
+    "StructuredOutputError",
     "ThinkingConfig",
 ]

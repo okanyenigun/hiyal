@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, cast
 from .thinking import apply_gemini_thinking
-from ..bases import StreamAccumulator, Translator
+from ..bases import OutputSchema, StreamAccumulator, Translator
 from ..schemas import (
     MessageRole,
     FinishReason,
@@ -97,6 +97,14 @@ class GeminiTranslator(Translator):
         self, params: dict[str, Any], thinking: ThinkingConfig, model: str
     ) -> None:
         apply_gemini_thinking(params, thinking, model)
+
+    def apply_output_schema(self, params: dict[str, Any], schema: OutputSchema) -> None:
+        native = {**self.dict_param(params, "config"), **params}
+        self.refuse_native_schema(
+            native, "response_mime_type", "response_schema", "response_json_schema"
+        )
+        params["response_mime_type"] = "application/json"
+        params["response_json_schema"] = schema.json_schema
 
     def tool_parameters(self, tools: Tools) -> dict[str, Any]:
         if (

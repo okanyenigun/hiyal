@@ -147,6 +147,13 @@ class LLMConfig(BaseModel):
         description="Requested output modalities supported by the model.",
         examples=[["TEXT"]],
     )
+    output_schema: type[BaseModel] | None = Field(
+        default=None,
+        description=(
+            "Pydantic class the answer must fit; the response's ``parsed`` is then an "
+            "object of it. Every field must have a declared shape: no dict or Any."
+        ),
+    )
     others: dict[str, Any] = Field(
         default_factory=dict,
         description="Provider-specific generation settings, reusable as defaults or supplied per call.",

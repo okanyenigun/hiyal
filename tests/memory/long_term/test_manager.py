@@ -1,8 +1,7 @@
 """The manager calls the components in order, for one owner; it adds no logic of its own."""
 
 import asyncio
-import json
-from datetime import date, datetime, timezone
+from datetime import date
 
 import pytest
 
@@ -23,9 +22,9 @@ from hiyal.memory.long_term import (
     WordSearch,
 )
 from hiyal.memory.short_term import Entry
-from hiyal.models.schemas import LLMResponse
 from hiyal.prompts import UserPrompt
 from tests.memory.long_term.fakes import Embedder
+from tests import scripted
 
 
 class LineExtractor(BaseExtractor):
@@ -42,16 +41,9 @@ class Shortest(BaseSelector):
         return sorted(items, key=lambda item: len(item.content))[:1]
 
 
-class ScriptedLLM:
+class ScriptedLLM(scripted.ScriptedLLM):
     def __init__(self, judgements):
-        self.answer = json.dumps({"judgements": judgements})
-
-    def query(self, **parameters):
-        return LLMResponse(text=self.answer, messages=[], provider="openai", id_="r", model="m",
-                           created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), status="completed")
-
-    async def query_async(self, **parameters):
-        return self.query(**parameters)
+        super().__init__({"judgements": judgements}, repeat=True)
 
 
 @pytest.fixture

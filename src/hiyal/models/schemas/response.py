@@ -174,6 +174,17 @@ class LLMResponse(BaseModel):
         ),
     )
 
+    parsed: Any = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description=(
+            "The answer as an object of the call's output_schema; None without one, or "
+            "when the model called a tool instead. Excluded from serialization, so None "
+            "when the response is loaded back from JSON; text still holds the answer."
+        ),
+    )
+
     @field_validator("raw", mode="before")
     @classmethod
     def _raw_as_dict(cls, value: Any) -> dict[str, Any] | None:
@@ -253,7 +264,11 @@ class LLMResponse(BaseModel):
         """
         lines = [f"Assistant: {self.text}"] if self.text else []
         for call in self.tool_calls:
-            arguments = json.dumps(call.arguments, ensure_ascii=False) if call.arguments is not None else ""
+            arguments = (
+                json.dumps(call.arguments, ensure_ascii=False)
+                if call.arguments is not None
+                else ""
+            )
             lines.append(f"Tool call: {call.name or '(unnamed)'}({arguments})")
         lines += [media.placeholder() for media in [*self.images, *self.audio]]
         return "\n".join(lines) or "Assistant: (no output)"

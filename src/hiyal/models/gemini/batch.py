@@ -91,7 +91,8 @@ class GeminiBatchStore(BatchStore):
         source = [
             {
                 # The model is the job's; every request in a batch shares it.
-                **{key: value for key, value in request.items() if key != "model"},
+                "contents": request["contents"],
+                "config": self._batch_config(request["config"]),
                 "metadata": {self.index_key: str(index)},
             }
             for index, request in enumerate(requests)
@@ -99,6 +100,55 @@ class GeminiBatchStore(BatchStore):
         return self.transport.with_connection(
             {"model": requests[0]["model"], "src": source}, connection
         )
+
+    @classmethod
+    def _batch_config(cls, config: dict[str, Any]) -> dict[str, Any]:
+        """``config`` with its answer schema in the older ``response_schema`` form.
+
+        Batch jobs ignore ``response_json_schema`` without an error (seen on
+        2026-12-28), and then answer in a shape of their own.
+        """
+        if "response_json_schema" not in config:
+            return config
+        config = dict(config)
+        config["response_schema"] = cls._older_schema(
+            config.pop("response_json_schema")
+        )
+        return config
+
+    @classmethod
+    def _older_schema(cls, schema: dict[str, Any]) -> dict[str, Any]:
+        """A copy of a JSON schema with only the keywords ``response_schema`` takes.
+
+        The others, such as ``exclusiveMinimum`` or ``examples``, move into the
+        description, where the model can still read them.
+        """
+        from google.genai.types import Schema
+
+        # The SDK itself resolves the last three.
+        known = {
+            *(field.alias or name for name, field in Schema.model_fields.items()),
+            *("$defs", "$ref", "const"),
+        } - {"additionalProperties"}
+        result: dict[str, Any] = {}
+        unknown: list[str] = []
+        for key, value in schema.items():
+            if key in ("properties", "$defs"):
+                result[key] = {
+                    name: cls._older_schema(part) for name, part in value.items()
+                }
+            elif key == "items":
+                result[key] = cls._older_schema(value)
+            elif key == "anyOf":
+                result[key] = [cls._older_schema(option) for option in value]
+            elif key in known:
+                result[key] = value
+            elif key != "additionalProperties":
+                unknown.append(f"{key}: {value}")
+        if unknown:
+            parts = [result.get("description"), "{" + ", ".join(unknown) + "}"]
+            result["description"] = "\n\n".join(part for part in parts if part)
+        return result
 
     def _job_args(self, job_id: str, connection: ConnectionOptions) -> dict[str, Any]:
         return self.transport.with_connection({"name": job_id}, connection)

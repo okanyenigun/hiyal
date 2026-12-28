@@ -19,7 +19,7 @@ NOT_GENERATION_FIELDS = (
     | THINKING_FIELDS
     | CONNECTION_FIELDS
     | CLIENT_ONLY_FIELDS
-    | {"thinking"}
+    | {"thinking", "output_schema"}
 )
 DEFAULT_MAX_RETRIES: int = LLMConfig.model_fields["max_retries"].default
 

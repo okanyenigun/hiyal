@@ -8,8 +8,11 @@ import pytest
 
 from hiyal.memory.long_term import LLMExtractor, Memory, MemoryItem, MemoryKind, MemoryOrigin
 from hiyal.memory.short_term import Context, Entry
+from hiyal.models.bases import OutputSchema
 from hiyal.models.schemas import LLMResponse
 from hiyal.prompts import SystemPrompt, UserPrompt
+
+from tests import scripted
 
 
 def response(text, status="completed"):
@@ -17,23 +20,11 @@ def response(text, status="completed"):
                        created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), status=status)
 
 
-class ScriptedLLM:
-    """Gives the same answer to every query and records the calls."""
+class ScriptedLLM(scripted.ScriptedLLM):
+    """Gives the same answer to every query."""
 
     def __init__(self, *memories, answer=None, status="completed"):
-        self.answer = json.dumps({"memories": list(memories)}) if answer is None else answer
-        self.status = status
-        self.calls = []
-
-    def query(self, **parameters):
-        self.calls.append(parameters)
-        return response(self.answer, self.status)
-
-    async def query_async(self, **parameters):
-        return self.query(**parameters)
-
-    def read(self):
-        return self.calls[-1]["user_prompt"].text.split("\n\nJSON schema:")[0].removeprefix("Text:\n")
+        super().__init__(({"memories": list(memories)} if answer is None else answer, status), repeat=True)
 
 
 TRAINS = {"content": "The user prefers trains.", "kind": "semantic", "origin": "user"}
@@ -124,7 +115,8 @@ def test_the_llm_is_told_the_day_the_content_is_from(given, shown):
 def test_the_llm_is_told_how_to_tell_the_kinds_apart():
     llm = ScriptedLLM()
     LLMExtractor(llm).extract("User: hi", "u")
-    assert "Telling them apart" in llm.calls[0]["user_prompt"].text
+    assert "Telling them apart" in json.dumps(OutputSchema(llm.calls[0]["output_schema"]).json_schema)
+
 
 def test_the_async_twin_does_the_same():
     items = asyncio.run(LLMExtractor(ScriptedLLM(TRAINS)).extract_async("User: trains", "u"))
@@ -152,7 +144,7 @@ def test_an_expiry_condition_is_optional(answered, condition):
 def test_the_llm_is_asked_for_a_memory_without_the_fields_the_code_sets():
     llm = ScriptedLLM()
     LLMExtractor(llm).extract("User: hi", "u")
-    schema = json.loads(llm.calls[0]["user_prompt"].text.split("JSON schema:\n")[1].split("\n\nAnswer with")[0])
+    schema = OutputSchema(llm.calls[0]["output_schema"]).json_schema
     assert set(schema["$defs"]["Memory"]["properties"]) == set(Memory.model_fields)
     assert set(MemoryItem.model_fields) - set(Memory.model_fields) == {"id_", "owner_id", "created_at", "author", "pinned", "confirmed_on", "ended_on", "end_reason", "replaced_by", "concluded_from",
                                                                       "source_date", "session_id", "source_ids"}

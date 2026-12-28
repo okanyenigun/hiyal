@@ -1,5 +1,8 @@
+import json
+
 import httpx
 import pytest
+from pydantic import BaseModel, Field
 
 from hiyal.models import BatchError, GeminiLLM
 from hiyal.prompts import Image, UserPrompt
@@ -138,3 +141,31 @@ def test_vertex_raises_before_sending(batch, monkeypatch):
     with pytest.raises(NotImplementedError, match="Vertex AI"):
         batch(llm, ["a"])
     assert requests == []
+
+
+class Stay(BaseModel):
+    city: str = Field(examples=["Lima"])
+    nights: int = Field(gt=0, description="How many.")
+
+
+class Trip(BaseModel):
+    home: Stay = Field(description="Where it starts.")
+    additionalProperties: str | None = None  # a field may be called like a keyword
+
+
+def test_a_batch_takes_the_schema_in_its_older_form(batch):
+    text = '{"home": {"city": "Lima", "nights": 2}, "additionalProperties": null}'
+    llm, requests = make_llm(GeminiLLM, api(job(items=[item(0, text), item(1, text)])))
+    trips = [response.parsed for response in batch(llm, ["a", "b"], output_schema=Trip)]
+    assert trips == [Trip(home=Stay(city="Lima", nights=2))] * 2
+
+    # Batch jobs ignore responseJsonSchema without an error.
+    for request in body(requests[0])["batch"]["inputConfig"]["requests"]["requests"]:
+        config = request["request"]["generationConfig"]
+        assert "responseJsonSchema" not in config and config["responseMimeType"] == "application/json"
+        schema = config["responseSchema"]
+        assert list(schema["properties"]) == ["home", "additionalProperties"] == schema["required"]
+        assert "additionalProperties" not in schema
+        sent = json.dumps(schema)
+        # Keywords the older form lacks go where the model can still read them.
+        assert "How many.\\n\\n{exclusiveMinimum: 0}" in sent and "{examples: ['Lima']}" in sent

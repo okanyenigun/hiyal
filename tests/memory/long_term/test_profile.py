@@ -1,7 +1,6 @@
 """A typed profile: the developer's fields, kept up to date from the memories, each change a new version."""
 
 import asyncio
-import json
 from datetime import datetime, timezone
 
 import pytest
@@ -18,7 +17,8 @@ from hiyal.memory.long_term import (
     ProfileVersion,
     SQLiteProfileStorage,
 )
-from hiyal.models.schemas import LLMResponse
+
+from tests import scripted
 
 
 class TravelProfile(BaseModel):
@@ -27,21 +27,9 @@ class TravelProfile(BaseModel):
     languages: list[str] = []
 
 
-class ScriptedLLM:
+class ScriptedLLM(scripted.ScriptedLLM):
     def __init__(self, answer):
-        self.answer = json.dumps(answer) if isinstance(answer, dict) else answer
-        self.calls = []
-
-    def query(self, **parameters):
-        self.calls.append(parameters)
-        return LLMResponse(text=self.answer, messages=[], provider="openai", id_="r", model="m",
-                           created_at=datetime(2026, 1, 1, tzinfo=timezone.utc), status="completed")
-
-    async def query_async(self, **parameters):
-        return self.query(**parameters)
-
-    def read(self):
-        return self.calls[-1]["user_prompt"].text.split("\n\nJSON schema:")[0].removeprefix("Text:\n")
+        super().__init__(answer, repeat=True)
 
 
 MUNICH = {"home_city": "Munich", "diet": "vegetarian", "languages": ["Turkish", "English"]}

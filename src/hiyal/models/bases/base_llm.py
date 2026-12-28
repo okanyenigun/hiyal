@@ -11,6 +11,7 @@ from .async_llm_stream import AsyncLLMStream
 from .batch import BatchItem, BatchJob, BatchStore
 from .config_resolver import ConfigResolver
 from .llm_stream import LLMStream
+from .output_schema import OutputSchema
 from .transport import ConnectionOptions, FileStore, Transport
 from .translator import Translator
 from ..schemas import (
@@ -21,6 +22,7 @@ from ..schemas import (
     ProviderInfo,
     QueryManyError,
     ResponseError,
+    StructuredOutputError,
 )
 from ...prompts import UserPrompt
 from ...prompts.media import Media, as_media
@@ -124,7 +126,12 @@ class BaseLLM(ABC):
     def query(
         self, *, config: LLMConfig | None = None, **parameters: Any
     ) -> LLMResponse:
-        """Send one blocking request and return the parsed response."""
+        """Send one blocking request and return the parsed response.
+
+        With ``output_schema=Person``, a Pydantic class, the answer comes back
+        as a ``Person`` in the response's ``parsed``. An answer that does not
+        fit raises ``StructuredOutputError``, which holds the response.
+        """
         call = self._prepare(
             config, parameters, asynchronous=False, alternative="query_async"
         )
@@ -160,6 +167,7 @@ class BaseLLM(ABC):
         call = self._prepare(
             config, parameters, asynchronous=False, alternative="query_stream_async"
         )
+        self._require_free_text(call)
         accumulator = self.translator.stream_accumulator(call.config)
         raw = self.transport.send(call.request, stream=True, connection=call.connection)
         return LLMStream(
@@ -173,6 +181,7 @@ class BaseLLM(ABC):
         call = self._prepare(
             config, parameters, asynchronous=True, alternative="query_stream"
         )
+        self._require_free_text(call)
         accumulator = self.translator.stream_accumulator(call.config)
         raw = await self.transport.send_async(
             call.request, stream=True, connection=call.connection
@@ -203,12 +212,28 @@ class BaseLLM(ABC):
         self, raw: Any, call: _PreparedCall, *, created_at: datetime, started: float
     ) -> LLMResponse:
         """Hand the raw SDK response to the translator with the client-side timing."""
-        return self.translator.parse_response(
+        response = self.translator.parse_response(
             raw,
             model=call.config.model,
             created_at=created_at,
             elapsed_seconds=perf_counter() - started,
         )
+        return self._with_parsed(response, call)
+
+    @staticmethod
+    def _with_parsed(response: LLMResponse, call: _PreparedCall) -> LLMResponse:
+        """``response`` with ``parsed`` filled in when the call has an ``output_schema``."""
+        if call.config.output_schema is not None:
+            response.parsed = OutputSchema(call.config.output_schema).parse(response)
+        return response
+
+    @staticmethod
+    def _require_free_text(call: _PreparedCall) -> None:
+        """Raise when a streamed call has an ``output_schema``: half an object cannot be checked."""
+        if call.config.output_schema is not None:
+            raise NotImplementedError(
+                "streaming does not support output_schema; use query, or pass output_schema=None"
+            )
 
     def _require_mode(self, *, asynchronous: bool, alternative: str) -> None:
         """Raise when a sync method is used on an async-only client, or the reverse."""
@@ -428,16 +453,21 @@ class BaseLLM(ABC):
         missing = job.error or ResponseError(
             message="the provider returned no result for this prompt"
         )
-        errors = dict.fromkeys(range(len(calls)), missing)
+        errors: dict[int, ResponseError | StructuredOutputError] = dict.fromkeys(
+            range(len(calls)), missing
+        )
         for index, raw in items:
             if isinstance(raw, ResponseError):
                 errors[index] = raw
                 continue
             try:
                 # No elapsed time: providers do not report it per prompt.
-                responses[index] = self.translator.parse_response(
+                response = self.translator.parse_response(
                     raw, model=calls[index].config.model, created_at=created_at
                 )
+                responses[index] = self._with_parsed(response, calls[index])
+            except StructuredOutputError as error:
+                errors[index] = error
             except Exception as error:
                 # One unreadable response must not lose the others.
                 errors[index] = ResponseError(
@@ -454,9 +484,12 @@ class BaseLLM(ABC):
             )
         else:
             first = min(errors)
+            reason = errors[first]
+            if isinstance(reason, ResponseError):
+                reason = reason.message or reason.code
             message = (
                 f"{len(errors)} of {len(calls)} prompts failed in batch job {job.id_}; "
-                f"prompt {first}: {errors[first].message or errors[first].code}"
+                f"prompt {first}: {reason}"
             )
         raise BatchError(message, job_id=job.id_, responses=responses, errors=errors)
 

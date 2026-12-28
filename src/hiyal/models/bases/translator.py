@@ -3,6 +3,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, ClassVar
 from pydantic import ValidationError
+from .output_schema import OutputSchema
 from ..schemas.fields import NOT_GENERATION_FIELDS, config_aliases
 from ..schemas import (
     MessageRole,
@@ -43,9 +44,9 @@ class Translator(ABC):
       provider's spelling, adds tools, and applies thinking settings. Providers
       extend it with ``super().build_request(config)`` and add their own
       message and media format.
-    - ``adapt_thinking`` / ``apply_thinking``, ``tool_parameters`` and
-      ``tool_definitions`` are the hooks and helpers used for thinking and
-      tools.
+    - ``adapt_thinking`` / ``apply_thinking``, ``apply_output_schema``,
+      ``tool_parameters`` and ``tool_definitions`` are the hooks and helpers
+      used for thinking, structured answers and tools.
 
     **Response: SDK output → Hiyal types**
 
@@ -130,7 +131,28 @@ class Translator(ABC):
                 others=config.thinking.others if config.thinking is not None else {},
             )
             params = self.adapt_thinking(params, thinking, config.model)
+        if config.output_schema is not None:
+            if set(config.response_modalities or ["TEXT"]) != {"TEXT"}:
+                raise ValueError(
+                    "output_schema needs a text answer; leave out response_modalities"
+                )
+            self.apply_output_schema(params, OutputSchema(config.output_schema))
         return params
+
+    def apply_output_schema(self, params: dict[str, Any], schema: OutputSchema) -> None:
+        """Write ``schema`` into ``params`` in place, as the provider's native setting."""
+        raise NotImplementedError(
+            f"{self.info.display_name} does not support output_schema"
+        )
+
+    @staticmethod
+    def refuse_native_schema(params: dict[str, Any], *names: str) -> None:
+        """Raise when the call sets the provider's own answer format next to ``output_schema``."""
+        given = [name for name in names if name in params]
+        if given:
+            raise ValueError(
+                f"output_schema and {', '.join(given)} both set the answer format; pass only one"
+            )
 
     def adapt_thinking(
         self, params: dict[str, Any], thinking: ThinkingConfig, model: str | None
